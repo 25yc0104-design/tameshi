@@ -571,7 +571,8 @@ export class RollbackNetwork {
 
   // 新しいPeerを作り、部屋コードを表示してゲスト接続を待ち受ける。
   createRoom() {
-    const requestedCode = document.getElementById('createRoomCodeInput').value.trim();
+    const roomCodeInput = document.getElementById('roomCodeInput');
+    const requestedCode = roomCodeInput.value.trim();
     if (requestedCode && !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(requestedCode)) {
       this.setConnectionStatus('部屋コードは英数字で始まり、英数字・ハイフン・アンダースコアのみ使用できます。');
       return;
@@ -579,9 +580,8 @@ export class RollbackNetwork {
 
     this.closePeer();
     this.setRole('host');
-    const roomCodeInput = document.getElementById('roomCode');
     const copyButton = document.getElementById('copyRoomBtn');
-    roomCodeInput.value = '';
+    roomCodeInput.readOnly = false;
     copyButton.disabled = true;
     this.setConnectionStatus('部屋を作成しています…');
     try {
@@ -589,6 +589,7 @@ export class RollbackNetwork {
       hostPeer.on('open', (id) => {
         if (this.peer === hostPeer) {
           roomCodeInput.value = id;
+          roomCodeInput.readOnly = true;
           copyButton.disabled = false;
           this.setConnectionStatus('部屋を作成しました。コードを相手に共有してください。');
         }
@@ -608,7 +609,7 @@ export class RollbackNetwork {
 
   // 部屋コードをクリップボードへコピーする。失敗時は従来のコピー方法も試す。
   async copyRoomCode() {
-    const roomCodeInput = document.getElementById('roomCode');
+    const roomCodeInput = document.getElementById('roomCodeInput');
     if (!roomCodeInput.value) {
       return;
     }
@@ -626,7 +627,7 @@ export class RollbackNetwork {
 
   // 入力された部屋コードへ接続し、成功後に通信イベントを登録する。
   joinRoom() {
-    const code = document.getElementById('joinCodeInput').value.trim();
+    const code = document.getElementById('roomCodeInput').value.trim();
     if (!code) {
       this.setConnectionStatus('参加する部屋コードを入力してください。');
       return;
@@ -653,8 +654,9 @@ export class RollbackNetwork {
   resetConnection() {
     this.closePeer();
     this.setRole('local');
-    document.getElementById('roomCode').value = '';
-    document.getElementById('joinCodeInput').value = '';
+    const roomCodeInput = document.getElementById('roomCodeInput');
+    roomCodeInput.value = '';
+    roomCodeInput.readOnly = false;
     document.getElementById('copyRoomBtn').disabled = true;
     this.setConnectionStatus('ローカル2人プレイ');
   }

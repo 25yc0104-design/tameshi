@@ -12,8 +12,14 @@ const keys = new Set();
 const hpBars = [document.getElementById('hp1'), document.getElementById('hp2')];
 // 制限時間表示、勝敗表示、接続状態表示を取得する
 const timerDisplay = document.getElementById('timer');
+const trainingDamageDisplay = document.getElementById('trainingDamage');
+const damageDisplays = [
+  document.getElementById('damage1'),
+  document.getElementById('damage2'),
+];
 const resultDisplay = document.getElementById('result');
 const connectionStatus = document.getElementById('connectionStatus');
+const networkHudStatus = document.getElementById('networkHudStatus');
 
 // 1Pと2Pの操作キーをそれぞれ定義する
 const keymap = [
@@ -54,14 +60,20 @@ const attackList = [
 
 // 攻撃種類ごとのダメージ
 const damageByAttack = [0, 5, 9, 14, 20];
+const GAME_MODE = {
+  TRAINING: 'training',
+  VERSUS: 'versus',
+};
+const movementSpeed = 2.7;
+const backwardSpeedMultiplier = 0.7;
 // 攻撃種類ごとの最大リーチ
 const reachByAttack = [0, 78, 95, 115, 125];
 // 通常攻撃の発生・持続・硬直フレーム
 const attackTimings = [
   null,
-  { startup: 6, active: 3, recovery: 9 },
-  { startup: 8, active: 3, recovery: 12 },
-  { startup: 14, active: 3, recovery: 18 },
+  { startup: 4, active: 3, recovery: 7 },
+  { startup: 6, active: 3, recovery: 13 },
+  { startup: 10, active: 4, recovery: 18 },
   // 必殺技は下で合計28フレームとして扱う
   { total: 28 },
 ];
@@ -70,6 +82,9 @@ let fighters;
 let previousInput;
 let remaining;
 let gameOver;
+let gameMode = GAME_MODE.TRAINING;
+let localGameMode = GAME_MODE.TRAINING;
+let damageDealt;
 let lastFrame = performance.now();
 let screenShake = 0;
 let network;
@@ -81,7 +96,7 @@ function createFighter(x, facing, color, darkColor) {
     x,
     y: 335,
     vy: 0,
-    // 接地状態とジャンプ方向
+    // 接地状態とジャンプ中の横移動係数
     onGround: true,
     jumpDir: 0,
     // 体力と向き
@@ -113,6 +128,7 @@ function resetRound() {
   previousInput = [{}, {}];
   // 制限時間は99秒
   remaining = 99;
+  damageDealt = [0, 0];
   gameOver = false;
   screenShake = 0;
   resultDisplay.textContent = '';
@@ -135,7 +151,7 @@ function inputFor(player, usePlayerOneControls = false) {
 function startAttack(fighter, kind) {
   if (fighter.attack > 0 || fighter.stun > 0 || gameOver) {
     // 攻撃中・硬直中・ゲーム終了中は開始しない
-    return;
+    return false;
   }
   const timing = attackTimings[kind];
   // 攻撃の全フレーム数を設定する
@@ -144,6 +160,7 @@ function startAttack(fighter, kind) {
   fighter.attackKind = kind;
   // 同じ攻撃の再発を区別するため番号を増やす
   fighter.attackId += 1;
+  return true;
 }
 
 function simulateGameFrame(inputs) {
@@ -179,41 +196,51 @@ function simulateGameFrame(inputs) {
     for (const [button, kind] of attackList) {
       // 今押していて、前フレームでは押していない場合だけ攻撃する
       if (input[button] && !previousInput[index][button]) {
-        startAttack(fighter, kind);
+        if (startAttack(fighter, kind)) {
+          damageDealt[index] = 0;
+        }
       }
     }
 
-    // 攻撃中でなければ後ろ下入力でガードする
+    // 地上で攻撃中でなければ後ろ下入力でガードする
     const attacking = fighter.attack > 0;
-    fighter.guard = Boolean(!attacking && input.down && holdingBackward);
+    fighter.guard = Boolean(
+      fighter.onGround && !attacking && input.down && holdingBackward,
+    );
     if (fighter.guard) {
       previousInput[index] = input;
       continue;
     }
 
-    // 攻撃中でなければ左右移動とジャンプを処理する
+    // 後退は前進の70%の速さで移動する
     if (!attacking) {
-      const speed = 2.7;
-      if (input.left) fighter.x -= speed * frameScale;
-      if (input.right) fighter.x += speed * frameScale;
-      // キャラクターが画面外へ出ない範囲に制限する
-      fighter.x = Math.max(60, Math.min(900, fighter.x));
+      const speed = holdingBackward
+        ? movementSpeed * backwardSpeedMultiplier
+        : movementSpeed;
+      if (fighter.onGround && !input.jump) {
+        if (input.left) fighter.x -= speed * frameScale;
+        if (input.right) fighter.x += speed * frameScale;
+        // キャラクターが画面外へ出ない範囲に制限する
+        fighter.x = Math.max(60, Math.min(900, fighter.x));
+      }
 
       if (input.jump && fighter.onGround) {
         fighter.onGround = false;
         fighter.vy = -8.8;
-        // ジャンプ中の横方向を記録する
-        fighter.jumpDir = input.right ? 1 : input.left ? -1 : 0;
+        const direction = input.left === input.right ? 0 : input.left ? -1 : 1;
+        const movingBackward = direction !== 0 && direction !== fighter.facing;
+        fighter.jumpDir = direction * (
+          movingBackward ? backwardSpeedMultiplier : 1
+        );
       }
     }
 
-    // 空中なら重力とジャンプ移動を適用する
+    // 空中では開始時に決めた方向へ進み、途中のキー入力は軌道に反映しない
     if (!fighter.onGround) {
+      fighter.x += fighter.jumpDir * movementSpeed * frameScale;
+      fighter.x = Math.max(60, Math.min(900, fighter.x));
       fighter.y += fighter.vy * frameScale;
       fighter.vy += 0.42 * frameScale;
-      if (!attacking) {
-        fighter.x += fighter.jumpDir * 1.4 * frameScale;
-      }
       // 地面の高さ335を下回ったら着地する
       if (fighter.y >= 335) {
         fighter.y = 335;
@@ -253,10 +280,11 @@ function simulateGameFrame(inputs) {
           opponent.guard &&
           opponent.facing === -fighter.facing;
         const damage = damageByAttack[fighter.attackKind];
-        opponent.hp = Math.max(
-          0,
-          opponent.hp - (guarded ? Math.max(1, Math.floor(damage * 0.18)) : damage),
-        );
+        const damageToApply = guarded
+          ? Math.max(1, Math.floor(damage * 0.18))
+          : damage;
+        damageDealt[index] = Math.min(opponent.hp, damageToApply);
+        opponent.hp = Math.max(0, opponent.hp - damageToApply);
 
         screenShake = Math.max(screenShake, guarded ? 3 : 8);
         if (guarded) {
@@ -270,8 +298,13 @@ function simulateGameFrame(inputs) {
   }
 
   screenShake = Math.max(0, screenShake - 0.7);
-  remaining = Math.max(0, remaining - 1 / 60);
-  if (fighters.some((fighter) => fighter.hp <= 0) || remaining === 0) {
+  if (gameMode === GAME_MODE.VERSUS) {
+    remaining = Math.max(0, remaining - 1 / 60);
+  }
+  if (
+    fighters.some((fighter) => fighter.hp <= 0) ||
+    (gameMode === GAME_MODE.VERSUS && remaining === 0)
+  ) {
     gameOver = true;
   }
 }
@@ -378,7 +411,13 @@ function drawGameOver() {
 function updateHud() {
   hpBars[0].style.width = `${fighters[0].hp}%`;
   hpBars[1].style.width = `${fighters[1].hp}%`;
-  timerDisplay.textContent = String(Math.ceil(remaining)).padStart(2, '0');
+  timerDisplay.textContent = gameMode === GAME_MODE.TRAINING
+    ? '∞'
+    : String(Math.ceil(remaining)).padStart(2, '0');
+  trainingDamageDisplay.hidden = gameMode !== GAME_MODE.TRAINING;
+  damageDisplays.forEach((display, index) => {
+    display.textContent = String(damageDealt[index]);
+  });
 }
 
 function cloneState() {
@@ -389,6 +428,7 @@ function cloneState() {
     remaining,
     gameOver,
     screenShake,
+    damageDealt: [...damageDealt],
   };
 }
 
@@ -399,6 +439,7 @@ function restoreState(state) {
   remaining = state.remaining;
   gameOver = state.gameOver;
   screenShake = state.screenShake;
+  damageDealt = state.damageDealt ? [...state.damageDealt] : [0, 0];
 }
 
 // ネットワークから受け取った状態が正しい形式か確認する
@@ -411,7 +452,15 @@ function isValidState(state) {
     state.previousInput.length !== 2 ||
     !Number.isFinite(state.remaining) ||
     typeof state.gameOver !== 'boolean' ||
-    !Number.isFinite(state.screenShake)
+    !Number.isFinite(state.screenShake) ||
+    (
+      state.damageDealt !== undefined &&
+      (
+        !Array.isArray(state.damageDealt) ||
+        state.damageDealt.length !== 2 ||
+        !state.damageDealt.every(Number.isFinite)
+      )
+    )
   ) {
     return false;
   }
@@ -434,8 +483,10 @@ function isValidState(state) {
 function updateFrameMeter() {
   // 攻撃フレーム表示要素を取得する
   const frameMeter = document.getElementById('frameMeter');
+  const frameMeterButton = document.getElementById('openFrameMeterBtn');
   // ローカル対戦以外ではフレーム表示を隠す
   frameMeter.hidden = network?.role !== 'local';
+  frameMeterButton.disabled = frameMeter.hidden;
   if (frameMeter.hidden) {
     return;
   }
@@ -502,6 +553,27 @@ function updateFrameMeter() {
   });
 }
 
+function updateGameModeButton() {
+  const button = document.getElementById('toggleGameModeBtn');
+  const isLocal = network.role === 'local';
+  button.textContent = gameMode === GAME_MODE.TRAINING
+    ? '対戦モードに切替'
+    : 'トレーニングモードに切替';
+  button.disabled = !isLocal;
+}
+
+function handleRoleChanged(role) {
+  updateFrameMeter();
+  if (role === 'local') {
+    gameMode = localGameMode;
+  } else {
+    localGameMode = gameMode;
+    gameMode = GAME_MODE.VERSUS;
+  }
+  updateGameModeButton();
+  updateHud();
+}
+
 // 1フレーム分の画面を描画する
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -564,12 +636,53 @@ network = new RollbackNetwork({
     // ラウンド再開時に前フレーム時刻を更新する
     lastFrame = performance.now();
   },
-  roleChanged: updateFrameMeter,
+  roleChanged: handleRoleChanged,
   setConnectionStatus: (message) => {
-    // 接続状態の文字を画面に表示する
+    // 接続状態をオンライン画面とHUDに表示する
     connectionStatus.textContent = message;
+    networkHudStatus.textContent = message;
+    networkHudStatus.title = message;
+    networkHudStatus.hidden = network?.role === 'local';
   },
+});
+const optionsMenu = document.getElementById('optionsMenu');
+document.getElementById('toggleGameModeBtn').addEventListener('click', () => {
+  if (network.role !== 'local') {
+    return;
+  }
+  const currentHp = fighters.map((fighter) => fighter.hp);
+  gameMode = gameMode === GAME_MODE.TRAINING
+    ? GAME_MODE.VERSUS
+    : GAME_MODE.TRAINING;
+  localGameMode = gameMode;
+  optionsMenu.open = false;
+  updateGameModeButton();
+  network.restart();
+  fighters.forEach((fighter, index) => {
+    fighter.hp = currentHp[index];
+  });
+  gameOver = fighters.some((fighter) => fighter.hp <= 0);
+  updateHud();
+  network.clearRollbackHistory();
+});
+document.getElementById('openControlsBtn').addEventListener('click', () => {
+  optionsMenu.open = false;
+  document.getElementById('controlsDialog').showModal();
+});
+document.getElementById('openFrameMeterBtn').addEventListener('click', () => {
+  optionsMenu.open = false;
+  document.getElementById('frameMeterDialog').showModal();
+});
+document.getElementById('openOnlineBtn').addEventListener('click', () => {
+  optionsMenu.open = false;
+  document.getElementById('onlineDialog').showModal();
+});
+document.addEventListener('click', (event) => {
+  if (!optionsMenu.contains(event.target)) {
+    optionsMenu.open = false;
+  }
 });
 // フレーム表示を初期化し、最初の描画ループを開始する
 updateFrameMeter();
+updateGameModeButton();
 requestAnimationFrame(loop);
