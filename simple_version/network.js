@@ -148,8 +148,9 @@ export class RollbackNetwork {
     const localPlayer = this.role === 'host' ? 0 : 1;
     const remotePlayer = 1 - localPlayer;
     const inputs = [];
-    // 自分のキーはすぐ反映。相手のキーは届いていれば実入力、未着なら予測入力。
-    inputs[localPlayer] = normalizeInput(this.callbacks.inputFor(localPlayer));
+    // オンラインではホスト・ゲストともPLAYER 1のキー配置で操作する。
+    // 入力を適用するプレイヤー番号は、ホスト/ゲストの役割に合わせる。
+    inputs[localPlayer] = normalizeInput(this.callbacks.inputFor(localPlayer, true));
     inputs[remotePlayer] = this.remoteInputForFrame(frame, remotePlayer);
     // このフレームの開始時点の状態と、実際に使った入力をあとで戻れるよう保存。
     this.frameInputs.set(frame, inputs.map(normalizeInput));

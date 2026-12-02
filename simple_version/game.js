@@ -121,8 +121,8 @@ function resetRound() {
 }
 
 // 指定プレイヤーが押しているキーを操作状態に変換する
-function inputFor(player) {
-  const layout = keymap[player];
+function inputFor(player, usePlayerOneControls = false) {
+  const layout = keymap[usePlayerOneControls ? 0 : player];
   const input = {};
   // 各操作名について、対応キーが押されているか調べる
   for (const [action, code] of Object.entries(layout)) {
