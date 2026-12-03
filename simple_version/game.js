@@ -19,7 +19,11 @@ const damageDisplays = [
 ];
 const resultDisplay = document.getElementById('result');
 const connectionStatus = document.getElementById('connectionStatus');
+const networkHud = document.getElementById('networkHud');
 const networkHudStatus = document.getElementById('networkHudStatus');
+const networkPingDisplay = document.getElementById('networkPing');
+const networkDelayDisplay = document.getElementById('networkDelay');
+const networkRollbackDisplay = document.getElementById('networkRollback');
 
 // 1Pと2Pの操作キーをそれぞれ定義する
 const keymap = [
@@ -637,12 +641,18 @@ network = new RollbackNetwork({
     lastFrame = performance.now();
   },
   roleChanged: handleRoleChanged,
+  setNetworkStats: ({ pingMs, delayFrames, rollbackFrames, rollbackCount }) => {
+    networkPingDisplay.textContent = pingMs === null ? '--' : `${pingMs} ms`;
+    networkDelayDisplay.textContent = `${delayFrames}F`;
+    networkRollbackDisplay.textContent = `${rollbackFrames}F / ${rollbackCount}回`;
+    networkHud.hidden = network?.role === 'local';
+  },
   setConnectionStatus: (message) => {
     // 接続状態をオンライン画面とHUDに表示する
     connectionStatus.textContent = message;
     networkHudStatus.textContent = message;
     networkHudStatus.title = message;
-    networkHudStatus.hidden = network?.role === 'local';
+    networkHud.hidden = network?.role === 'local';
   },
 });
 const optionsMenu = document.getElementById('optionsMenu');

@@ -12,7 +12,29 @@
     <main class="game-shell">
       <header class="page-heading">
         <h1><span>Test</span></h1>
-        <div id="networkHudStatus" class="network-hud-status" hidden></div>
+        <div id="networkHud" class="network-hud" hidden>
+          <div id="networkHudStatus" class="network-hud-status" role="status"></div>
+          <div class="network-metrics" aria-label="通信状況">
+            <div class="network-metric">
+              <span>Ping</span>
+              <strong id="networkPing">--</strong>
+            </div>
+            <div
+              class="network-metric"
+              title="固定入力遅延。現在は0フレームで、Pingとは別の値です。"
+            >
+              <span>Delay</span>
+              <strong id="networkDelay">0F</strong>
+            </div>
+            <div
+              class="network-metric"
+              title="直近の巻き戻しフレーム数 / 現在のラウンドで発生した回数"
+            >
+              <span>Rollback</span>
+              <strong id="networkRollback">0F</strong>
+            </div>
+          </div>
+        </div>
         <div class="page-actions">
           <button class="restart" id="restart" type="button">ラウンドをリスタート</button>
           <details id="optionsMenu" class="options-menu">

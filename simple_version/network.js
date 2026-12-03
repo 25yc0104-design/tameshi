@@ -13,6 +13,8 @@ const FIXED_STEP_MS = 1000 / 60;
 const MAX_ROLLBACK_FRAMES = 180;
 // 画面が止まった後に、1回の描画で追いつくシミュレーション回数の上限。
 const MAX_STEPS_PER_RENDER = 5;
+// 固定入力遅延は設定していないため、自分の入力は0フレーム遅延で使う。
+const INPUT_DELAY_FRAMES = 0;
 // 通信相手と同じルールかを確かめる番号。通信形式を変えたら更新する。
 const PROTOCOL_VERSION = 2;
 // 通信で使うキー名を統一する。配列の順番ではなく名前で照合する。
@@ -48,6 +50,9 @@ export class RollbackNetwork {
     // local: ローカル2人、host: 1P側、guest: 2P側。
     this.role = 'local';
     this.pingAt = 0;
+    this.pingMs = null;
+    this.rollbackFrames = 0;
+    this.rollbackCount = 0;
     this.handshakeTimeout = null;
     // シミュレーションの時間と、何フレーム目かを記録する。
     this.simulationAccumulator = 0;
@@ -96,14 +101,29 @@ export class RollbackNetwork {
   setRole(role) {
     this.role = role;
     this.onlineStarted = role === 'local';
+    this.pingAt = 0;
+    this.pingMs = null;
+    this.rollbackFrames = 0;
+    this.rollbackCount = 0;
     this.syncPaused = false;
     this.syncEpoch = 0;
     this.pendingResyncToken = null;
     this.simulationFrame = 0;
     this.simulationAccumulator = 0;
     this.callbacks.roleChanged(role);
+    this.publishNetworkStats();
     this.callbacks.resetRound();
     this.clearRollbackHistory();
+  }
+
+  // 現在の通信メーターをゲーム画面へ通知する。
+  publishNetworkStats() {
+    this.callbacks.setNetworkStats({
+      pingMs: this.pingMs,
+      delayFrames: INPUT_DELAY_FRAMES,
+      rollbackFrames: this.rollbackFrames,
+      rollbackCount: this.rollbackCount,
+    });
   }
 
   // 描画ごとの経過時間をため、16.7msたまるたびにゲームを1フレーム進める。
@@ -221,6 +241,9 @@ export class RollbackNetwork {
       }
     }
 
+    this.rollbackFrames = endFrame - frame;
+    this.rollbackCount += 1;
+    this.publishNetworkStats();
     const localPlayer = this.role === 'host' ? 0 : 1;
     const remotePlayer = 1 - localPlayer;
     this.callbacks.restoreState(startState);
@@ -367,6 +390,9 @@ export class RollbackNetwork {
     this.pendingResyncToken = null;
     this.clearRollbackHistory();
     this.callbacks.resetClock();
+    this.rollbackFrames = 0;
+    this.rollbackCount = 0;
+    this.publishNetworkStats();
     this.setConnectionStatus('オンライン対戦中（ゲスト）');
   }
 
@@ -381,6 +407,9 @@ export class RollbackNetwork {
     this.syncEpoch += 1;
     this.onlineStarted = true;
     this.callbacks.resetClock();
+    this.rollbackFrames = 0;
+    this.rollbackCount = 0;
+    this.publishNetworkStats();
     this.send({
       type: 'round-start',
       protocol: PROTOCOL_VERSION,
@@ -418,6 +447,10 @@ export class RollbackNetwork {
     this.handshakeTimeout = null;
     this.onlineStarted = false;
     this.syncPaused = false;
+    this.pingMs = null;
+    this.rollbackFrames = 0;
+    this.rollbackCount = 0;
+    this.publishNetworkStats();
     oldChannel?.close();
     oldPeer?.destroy();
   }
@@ -471,6 +504,8 @@ export class RollbackNetwork {
         this.handshakeTimeout = null;
         this.onlineStarted = false;
         this.syncPaused = false;
+        this.pingMs = null;
+        this.publishNetworkStats();
         this.setConnectionStatus('通信が切断されました');
       }
     });
@@ -521,10 +556,8 @@ export class RollbackNetwork {
     } else if (message.type === 'ping') {
       this.send({ type: 'pong', t: message.t });
     } else if (message.type === 'pong') {
-      const roundTripTime = Math.round(performance.now() - message.t);
-      if (!this.syncPaused && this.onlineStarted) {
-        this.setConnectionStatus(`オンライン対戦中（往復 ${roundTripTime} ms）`);
-      }
+      this.pingMs = Math.round(performance.now() - message.t);
+      this.publishNetworkStats();
     }
   }
 
